@@ -6,6 +6,9 @@
     "build": "vite build",
     "start": "http-server dist"
   },
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "dependencies": {
     "vue": "^3.2.13"
   },
