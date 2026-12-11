@@ -1,0 +1,228 @@
+name: Merge standard
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
+  issues:
+    types: [labeled, unlabeled]
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  replies:
+    name: Review comments have replies
+    if: github.event_name != 'issues'
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api graphql --paginate \
+            -F owner="$OWNER" -F repo="$REPO" -F pr="$PR" -f query='
+            query($owner: String!, $repo: String!, $pr: Int!,
+                  $endCursor: String) {
+              repository(owner: $owner, name: $repo) {
+                pullRequest(number: $pr) {
+                  author { login }
+                  reviewThreads(first: 100, after: $endCursor) {
+                    pageInfo { hasNextPage endCursor }
+                    nodes {
+                      first: comments(first: 1) {
+                        nodes { author { login } }
+                      }
+                      comments(last: 100) {
+                        totalCount
+                        nodes { author { login } authorAssociation url }
+                      }
+                    }
+                  }
+                }
+              }
+            }' > threads.json
+          # A request is the thread's first comment, any comment from
+          # someone without access, and any later comment from the
+          # reviewer who started the thread (unless that reviewer is the
+          # pull request's author, whose later comments are replies). A
+          # thread is answered when, after its latest request, someone on
+          # the pull request's side (its author, or anyone with access)
+          # other than whoever made that request has replied. The pull
+          # request's author may answer a thread they started, since
+          # agents reply through the same account. Only a thread's last
+          # 100 comments are read: the latest request and its answer are
+          # always at the end.
+          missing=$(jq -r -s '
+            def side($author): .author.login == $author or
+              (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"));
+            .[] | .data.repository.pullRequest
+            | .author.login as $author
+            | .reviewThreads.nodes[]
+            | .first.nodes[0].author.login as $starter
+            | (.comments.totalCount > (.comments.nodes | length))
+              as $truncated
+            | .comments.nodes as $comments
+            | ([range(0; $comments | length)
+                | select((. == 0 and ($truncated | not))
+                  or ($comments[.] | side($author) | not)
+                  or ($comments[.].author.login == $starter
+                    and $starter != $author))] | last) as $latest
+            | select($latest != null)
+            | $comments[$latest].author.login as $asker
+            | select([$comments[$latest + 1:][] | select(side($author)
+                and (.author.login != $asker or $asker == $author))]
+                | length == 0)
+            | $comments[$latest].url' threads.json)
+          if [ -n "$missing" ]; then
+            echo "Each review comment needs a reply that says what changed"
+            echo "(citing the commit) or why not, before its thread is"
+            echo "resolved. These threads have no reply to their latest"
+            echo "review comment yet:"
+            echo "$missing"
+            exit 1
+          fi
+  auto-close:
+    name: Auto-close allowed by issue labels
+    if: github.event_name != 'issues'
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api graphql \
+            -F owner="$OWNER" -F repo="$REPO" -F pr="$PR" -f query='
+            query($owner: String!, $repo: String!, $pr: Int!) {
+              repository(owner: $owner, name: $repo) {
+                pullRequest(number: $pr) {
+                  closingIssuesReferences(first: 100) {
+                    totalCount
+                    nodes {
+                      number
+                      repository { nameWithOwner }
+                      labels(first: 100) { nodes { name } }
+                    }
+                  }
+                }
+              }
+            }' > closing.json
+          refs=.data.repository.pullRequest.closingIssuesReferences
+          total=$(jq "$refs.totalCount" closing.json)
+          fetched=$(jq "$refs.nodes | length" closing.json)
+          if [ "$total" -gt "$fetched" ]; then
+            echo "This pull request would close more issues than the check"
+            echo "can read in one query. Close fewer issues per pull request."
+            exit 1
+          fi
+          # Compare whole label names in jq: a label name can contain
+          # spaces, so matching them as one joined string could mistake
+          # part of one label for another.
+          jq -r "$refs.nodes[]
+            | [.labels.nodes[].name] as \$labels
+            | [.repository.nameWithOwner + \"#\" + (.number | tostring),
+               (\$labels | any(. == \"ClosingCriteria.OnMerge\")),
+               (\$labels | any(startswith(\"ClosingCriteria.Prod\")))]
+            | @tsv" closing.json > closing.tsv
+          status=0
+          while IFS=$'\t' read -r issue on_merge prod; do
+            if [ "$on_merge" != true ]; then
+              echo "Merging would close $issue, but it has no"
+              echo "ClosingCriteria.OnMerge label, so its evidence comes"
+              echo "after the merge. Write 'Part of $issue' instead."
+              status=1
+            elif [ "$prod" = true ]; then
+              echo "$issue has ClosingCriteria.OnMerge and a Prod"
+              echo "label, which can never both be met. Fix its labels."
+              status=1
+            fi
+          done < closing.tsv
+          exit $status
+  recheck:
+    name: Recheck pull requests after a label change
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          # The auto-close check reads an issue's labels when it runs, so
+          # after a label change, rerun it on every open pull request
+          # that would close this issue.
+          gh api graphql --paginate \
+            -F owner="$OWNER" -F repo="$REPO" -F issue="$ISSUE" -f query='
+            query($owner: String!, $repo: String!, $issue: Int!,
+                  $endCursor: String) {
+              repository(owner: $owner, name: $repo) {
+                issue(number: $issue) {
+                  closedByPullRequestsReferences(
+                    first: 100, after: $endCursor, includeClosedPrs: false
+                  ) {
+                    pageInfo { hasNextPage endCursor }
+                    nodes { number headRefOid }
+                  }
+                }
+              }
+            }' > closers.json
+          jq -r -s '.[] | .data.repository.issue
+            .closedByPullRequestsReferences.nodes[]
+            | "\(.number) \(.headRefOid)"' closers.json > closers.txt
+          # Each pull request is handled on its own, so one that can't be
+          # rechecked never stops the rest; the step fails at the end if
+          # any couldn't be.
+          failed=""
+          while read -r pr sha; do
+            # A failed lookup counts as not rechecked, so it can't pass
+            # for a pull request whose checks haven't run yet.
+            if ! run=$(gh run list --workflow merge-standard.yaml \
+              --commit "$sha" --limit 20 --json databaseId,event --jq '
+              [.[] | select(.event != "issues")][0] | .databaseId
+              // empty'); then
+              echo "Couldn't look up the checks on #$pr; rerun them by hand."
+              failed="$failed #$pr"
+              continue
+            fi
+            if [ -z "$run" ]; then
+              echo "#$pr: its checks haven't run yet; they'll read the"
+              echo "new labels when they do."
+              continue
+            fi
+            # A run still in progress may already have read the old
+            # labels, so wait for it to finish, then run it again. Another
+            # relabel can start the same rerun first, and GitHub refuses a
+            # second rerun while one is active, so wait and try again.
+            done_ok=""
+            for attempt in 1 2 3 4 5; do
+              gh run watch "$run" > /dev/null 2>&1 || true
+              if gh run rerun "$run"; then
+                done_ok=yes
+                break
+              fi
+              sleep $((attempt * 10))
+            done
+            if [ -n "$done_ok" ]; then
+              echo "Rechecked #$pr (run $run)"
+            else
+              echo "Couldn't recheck #$pr (run $run); rerun it by hand."
+              failed="$failed #$pr"
+            fi
+          done < closers.txt
+          if [ -n "$failed" ]; then
+            echo "Not rechecked:$failed"
+            exit 1
+          fi
