@@ -121,6 +121,21 @@ jobs:
             .closedByPullRequestsReferences.nodes[]
             | [.number, .headRefOid, .headRefName] | @tsv' \
             closers.json > closers.tsv
+          # Rerun one run. A run still in progress may already have read
+          # the old labels, so wait for it to finish, then run it again.
+          # Another relabel can start the same rerun first, and GitHub
+          # refuses a second rerun while one is active, so wait and try
+          # again.
+          rerun() {
+            for attempt in 1 2 3 4 5; do
+              gh run watch "$1" > /dev/null 2>&1 || true
+              if gh run rerun "$1"; then
+                return 0
+              fi
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
           # Find each pull request's own newest run by its title, which
           # names the pull request, among the runs on its commit and
           # branch. Each pull request is handled on its own, so one that
@@ -150,46 +165,52 @@ jobs:
             run=""
             fresh=""
             IFS=$'\t' read -r run fresh < run.tsv || true
-            if [ -z "$run" ]; then
-              # Runs from before runs were titled can't be told apart, so
-              # one of them may be this pull request's.
-              if jq -e -s '[.[].workflow_runs[] | select(.display_title
-                | test("^Merge standard #[0-9]+$") | not)] | length > 0' \
-                runs.json > /dev/null; then
-                echo "#$pr: no run names it, and runs on its commit from"
-                echo "before runs were titled may be its own; push a commit"
-                echo "or edit its description to run its checks again."
+            if [ -n "$run" ]; then
+              if [ "$fresh" != true ]; then
+                echo "#$pr: its checks are too old to rerun; push a commit"
+                echo "or edit its description to run them again."
                 failed="$failed #$pr"
+              elif rerun "$run"; then
+                echo "Rechecked #$pr"
               else
-                echo "#$pr: checks haven't run yet; they'll read the new"
-                echo "labels when they do."
+                echo "Couldn't recheck #$pr; rerun its checks by hand."
+                failed="$failed #$pr"
               fi
               continue
             fi
-            if [ "$fresh" != true ]; then
-              echo "#$pr: its checks are too old to rerun; push a commit"
-              echo "or edit its description to run them again."
-              failed="$failed #$pr"
+            # No run names it. Runs from before runs were titled can't be
+            # told apart, so rerun every one on its commit and branch: an
+            # extra rerun is harmless.
+            jq -r -s '.[].workflow_runs[]
+              | select(.display_title
+                | test("^Merge standard (recheck )?#[0-9]+$") | not)
+              | [.id, (.created_at | fromdateiso8601 > now - 30 * 86400)]
+              | @tsv' runs.json > untitled.tsv
+            if [ ! -s untitled.tsv ]; then
+              echo "#$pr: checks haven't run yet; they'll read the new"
+              echo "labels when they do."
               continue
             fi
-            # A run still in progress may already have read the old
-            # labels, so wait for it to finish, then run it again. Another
-            # relabel can start the same rerun first, and GitHub refuses a
-            # second rerun while one is active, so wait and try again.
-            done_ok=""
-            for attempt in 1 2 3 4 5; do
-              gh run watch "$run" > /dev/null 2>&1 || true
-              if gh run rerun "$run"; then
-                done_ok=yes
-                break
+            # A run too old to rerun may be this pull request's own, so
+            # then it can't be called rechecked.
+            rerun_all=yes
+            too_old=""
+            while IFS=$'\t' read -r old old_fresh <&4; do
+              if [ "$old_fresh" != true ]; then
+                too_old=yes
+              elif ! rerun "$old"; then
+                rerun_all=""
               fi
-              sleep $((attempt * 10))
-            done
-            if [ -n "$done_ok" ]; then
-              echo "Rechecked #$pr"
-            else
+            done 4< untitled.tsv
+            if [ -z "$rerun_all" ]; then
               echo "Couldn't recheck #$pr; rerun its checks by hand."
               failed="$failed #$pr"
+            elif [ -n "$too_old" ]; then
+              echo "#$pr: some of its checks are too old to rerun; push a"
+              echo "commit or edit its description to run them again."
+              failed="$failed #$pr"
+            else
+              echo "Rechecked #$pr"
             fi
           done 3< closers.tsv
           if [ -n "$failed" ]; then
