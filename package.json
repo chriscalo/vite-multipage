@@ -14,8 +14,5 @@
     "@vue/compiler-sfc": "^3.2.13",
     "sass": "^1.32.4",
     "vite": "^2.0.0-beta.47"
-  },
-  "resolutions": {
-    "node-gyp": "^12.4.0"
   }
 }
