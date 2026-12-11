@@ -7,12 +7,15 @@
     "start": "http-server dist"
   },
   "dependencies": {
-    "vue": "^3.0.5"
+    "vue": "^3.2.13"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^1.0.4",
-    "@vue/compiler-sfc": "^3.0.5",
+    "@vue/compiler-sfc": "^3.2.13",
     "sass": "^1.32.4",
     "vite": "^2.0.0-beta.47"
+  },
+  "resolutions": {
+    "node-gyp": "^12.4.0"
   }
 }
