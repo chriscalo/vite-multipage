@@ -117,14 +117,20 @@ jobs:
             | [.number, .headRefOid, .headRefName,
                (.headRepository.nameWithOwner // "")]
             | @tsv' closers.json > closers.tsv
-          # Find each pull request's own latest run by its commit, branch,
-          # and the repository the branch lives in: two pull requests can
-          # share a commit, and pull requests from forks can share a branch
-          # name. Each pull request is handled on its own, so one that
-          # can't be rechecked never stops the rest; the step fails at the
-          # end if any couldn't be. The list is read on its own file
-          # descriptor so that no command in the loop can read from it.
+          # Find each pull request's runs on its commit and branch, page
+          # after page. A run from this repository lists the open pull
+          # requests that share its branch and commit, which can include
+          # another pull request from the same branch into a different
+          # base, so every run that lists this pull request is rerun, not
+          # only the newest: an extra rerun is harmless. GitHub leaves that
+          # list empty for a run from a fork, so there the fork's
+          # repository is matched instead. Each pull request is handled on
+          # its own, so one that can't be rechecked never stops the rest;
+          # the step fails at the end if any couldn't be. The list is read
+          # on its own file descriptor so that no command in the loop can
+          # read from it.
           failed=""
+          rerun_ids=" "
           while IFS=$'\t' read -r pr sha branch head_repo <&3; do
             # A failed lookup counts as not rechecked, so it can't pass
             # for a pull request whose checks haven't run yet. A pull
@@ -137,29 +143,43 @@ jobs:
               failed="$failed #$pr"
               continue
             fi
-            # Runs come newest first, page after page.
-            run=$(jq -r -s --arg repo "$head_repo" '[.[].workflow_runs[]
-              | select(.head_repository.full_name == $repo)][0].id
-              // empty' runs.json)
-            if [ -z "$run" ]; then
+            jq -r -s --argjson pr "$pr" --arg repo "$head_repo" '
+              [.[].workflow_runs[]
+               | select(if (.pull_requests | length) > 0
+                   then any(.pull_requests[]; .number == $pr)
+                   else .head_repository.full_name == $repo end)
+               | .id] | unique | .[]' runs.json > pr-runs.txt
+            if [ ! -s pr-runs.txt ]; then
               echo "#$pr: checks haven't run yet; they'll read the new"
               echo "labels when they do."
               continue
             fi
-            # A run still in progress may already have read the old
-            # labels, so wait for it to finish, then run it again. Another
-            # relabel can start the same rerun first, and GitHub refuses a
-            # second rerun while one is active, so wait and try again.
-            done_ok=""
-            for attempt in 1 2 3 4 5; do
-              gh run watch "$run" > /dev/null 2>&1 || true
-              if gh run rerun "$run"; then
-                done_ok=yes
-                break
+            pr_ok=yes
+            while read -r run <&4; do
+              # Another pull request from the same branch can list the
+              # same run, which needs rerunning only once.
+              case "$rerun_ids" in *" $run "*) continue ;; esac
+              # A run still in progress may already have read the old
+              # labels, so wait for it to finish, then run it again.
+              # Another relabel can start the same rerun first, and
+              # GitHub refuses a second rerun while one is active, so
+              # wait and try again.
+              done_ok=""
+              for attempt in 1 2 3 4 5; do
+                gh run watch "$run" > /dev/null 2>&1 || true
+                if gh run rerun "$run"; then
+                  done_ok=yes
+                  break
+                fi
+                sleep $((attempt * 10))
+              done
+              if [ -n "$done_ok" ]; then
+                rerun_ids="$rerun_ids$run "
+              else
+                pr_ok=""
               fi
-              sleep $((attempt * 10))
-            done
-            if [ -n "$done_ok" ]; then
+            done 4< pr-runs.txt
+            if [ -n "$pr_ok" ]; then
               echo "Rechecked #$pr"
             else
               echo "Couldn't recheck #$pr; rerun its checks by hand."
