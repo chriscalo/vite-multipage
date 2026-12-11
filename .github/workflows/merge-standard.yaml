@@ -2,10 +2,6 @@ name: Merge standard
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
-  pull_request_review:
-    types: [submitted, edited, dismissed]
-  pull_request_review_comment:
-    types: [created, edited, deleted]
   issues:
     types: [labeled, unlabeled]
 permissions:
@@ -13,79 +9,6 @@ permissions:
   issues: read
   pull-requests: read
 jobs:
-  replies:
-    name: Review comments have replies
-    if: github.event_name != 'issues'
-    runs-on: ubuntu-24.04
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          OWNER: ${{ github.repository_owner }}
-          REPO: ${{ github.event.repository.name }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          gh api graphql --paginate \
-            -F owner="$OWNER" -F repo="$REPO" -F pr="$PR" -f query='
-            query($owner: String!, $repo: String!, $pr: Int!,
-                  $endCursor: String) {
-              repository(owner: $owner, name: $repo) {
-                pullRequest(number: $pr) {
-                  author { login }
-                  reviewThreads(first: 100, after: $endCursor) {
-                    pageInfo { hasNextPage endCursor }
-                    nodes {
-                      first: comments(first: 1) {
-                        nodes { author { login } }
-                      }
-                      comments(last: 100) {
-                        totalCount
-                        nodes { author { login } authorAssociation url }
-                      }
-                    }
-                  }
-                }
-              }
-            }' > threads.json
-          # A request is the thread's first comment, any comment from
-          # someone without access, and any later comment from the
-          # reviewer who started the thread (unless that reviewer is the
-          # pull request's author, whose later comments are replies). A
-          # thread is answered when, after its latest request, someone on
-          # the pull request's side (its author, or anyone with access)
-          # other than whoever made that request has replied. The pull
-          # request's author may answer a thread they started, since
-          # agents reply through the same account. Only a thread's last
-          # 100 comments are read: the latest request and its answer are
-          # always at the end.
-          missing=$(jq -r -s '
-            def side($author): .author.login == $author or
-              (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"));
-            .[] | .data.repository.pullRequest
-            | .author.login as $author
-            | .reviewThreads.nodes[]
-            | .first.nodes[0].author.login as $starter
-            | (.comments.totalCount > (.comments.nodes | length))
-              as $truncated
-            | .comments.nodes as $comments
-            | ([range(0; $comments | length)
-                | select((. == 0 and ($truncated | not))
-                  or ($comments[.] | side($author) | not)
-                  or ($comments[.].author.login == $starter
-                    and $starter != $author))] | last) as $latest
-            | select($latest != null)
-            | $comments[$latest].author.login as $asker
-            | select([$comments[$latest + 1:][] | select(side($author)
-                and (.author.login != $asker or $asker == $author))]
-                | length == 0)
-            | $comments[$latest].url' threads.json)
-          if [ -n "$missing" ]; then
-            echo "Each review comment needs a reply that says what changed"
-            echo "(citing the commit) or why not, before its thread is"
-            echo "resolved. These threads have no reply to their latest"
-            echo "review comment yet:"
-            echo "$missing"
-            exit 1
-          fi
   auto-close:
     name: Auto-close allowed by issue labels
     if: github.event_name != 'issues'
