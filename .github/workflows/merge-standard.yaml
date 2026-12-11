@@ -1,4 +1,12 @@
 name: Merge standard
+# Each run's title names what it checks, so the recheck after a label
+# change can find a pull request's own runs: "Merge standard #N" for
+# pull request N, and "Merge standard recheck #N" for a label change on
+# issue N.
+run-name: >-
+  ${{ github.event_name == 'issues'
+  && format('Merge standard recheck #{0}', github.event.issue.number)
+  || format('Merge standard #{0}', github.event.pull_request.number) }}
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
@@ -47,15 +55,22 @@ jobs:
           # Compare whole label names in jq: a label name can contain
           # spaces, so matching them as one joined string could mistake
           # part of one label for another.
-          jq -r "$refs.nodes[]
+          jq -r --arg here "$OWNER/$REPO" "$refs.nodes[]
             | [.labels.nodes[].name] as \$labels
             | [.repository.nameWithOwner + \"#\" + (.number | tostring),
+               (.repository.nameWithOwner == \$here),
                (\$labels | any(. == \"ClosingCriteria.OnMerge\")),
                (\$labels | any(startswith(\"ClosingCriteria.Prod\")))]
             | @tsv" closing.json > closing.tsv
           status=0
-          while IFS=$'\t' read -r issue on_merge prod; do
-            if [ "$on_merge" != true ]; then
+          while IFS=$'\t' read -r issue same_repo on_merge prod; do
+            if [ "$same_repo" != true ]; then
+              echo "Merging would close $issue, which is in another"
+              echo "repository, where a label change can't recheck this"
+              echo "pull request. Write 'Part of $issue' instead, and"
+              echo "close it by hand once its evidence is in."
+              status=1
+            elif [ "$on_merge" != true ]; then
               echo "Merging would close $issue, but it has no"
               echo "ClosingCriteria.OnMerge label, so its evidence comes"
               echo "after the merge. Write 'Part of $issue' instead."
@@ -97,54 +112,107 @@ jobs:
                     first: 100, after: $endCursor, includeClosedPrs: false
                   ) {
                     pageInfo { hasNextPage endCursor }
-                    nodes { number headRefOid }
+                    nodes { number headRefOid headRefName }
                   }
                 }
               }
             }' > closers.json
           jq -r -s '.[] | .data.repository.issue
             .closedByPullRequestsReferences.nodes[]
-            | "\(.number) \(.headRefOid)"' closers.json > closers.txt
-          # Each pull request is handled on its own, so one that can't be
-          # rechecked never stops the rest; the step fails at the end if
-          # any couldn't be.
+            | [.number, .headRefOid, .headRefName] | @tsv' \
+            closers.json > closers.tsv
+          # Rerun one run. A run still in progress may already have read
+          # the old labels, so wait for it to finish, then run it again.
+          # Another relabel can start the same rerun first, and GitHub
+          # refuses a second rerun while one is active, so wait and try
+          # again.
+          rerun() {
+            for attempt in 1 2 3 4 5; do
+              gh run watch "$1" > /dev/null 2>&1 || true
+              if gh run rerun "$1"; then
+                return 0
+              fi
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+          # Find each pull request's own newest run by its title, which
+          # names the pull request, among the runs on its commit and
+          # branch. Each pull request is handled on its own, so one that
+          # can't be rechecked never stops the rest; the step fails at the
+          # end if any couldn't be. The list is read on its own file
+          # descriptor so that no command in the loop can read from it.
           failed=""
-          while read -r pr sha; do
+          while IFS=$'\t' read -r pr sha branch <&3; do
             # A failed lookup counts as not rechecked, so it can't pass
             # for a pull request whose checks haven't run yet.
-            if ! run=$(gh run list --workflow merge-standard.yaml \
-              --commit "$sha" --limit 20 --json databaseId,event --jq '
-              [.[] | select(.event != "issues")][0] | .databaseId
-              // empty'); then
+            if ! gh api --paginate -X GET \
+              "repos/$GH_REPO/actions/workflows/merge-standard.yaml/runs" \
+              -f event=pull_request -f head_sha="$sha" \
+              -f branch="$branch" -f per_page=100 > runs.json; then
               echo "Couldn't look up the checks on #$pr; rerun them by hand."
               failed="$failed #$pr"
               continue
             fi
-            if [ -z "$run" ]; then
-              echo "#$pr: its checks haven't run yet; they'll read the"
-              echo "new labels when they do."
+            # Runs come newest first, page after page. The title must
+            # match whole, so #1 never matches #12. GitHub reruns a run
+            # only within 30 days of when it first ran.
+            jq -r -s --arg title "Merge standard #$pr" '
+              [.[].workflow_runs[] | select(.display_title == $title)][0]
+              // empty
+              | [.id, (.created_at | fromdateiso8601 > now - 30 * 86400)]
+              | @tsv' runs.json > run.tsv
+            run=""
+            fresh=""
+            IFS=$'\t' read -r run fresh < run.tsv || true
+            if [ -n "$run" ]; then
+              if [ "$fresh" != true ]; then
+                echo "#$pr: its checks are too old to rerun; push a commit"
+                echo "or edit its description to run them again."
+                failed="$failed #$pr"
+              elif rerun "$run"; then
+                echo "Rechecked #$pr"
+              else
+                echo "Couldn't recheck #$pr; rerun its checks by hand."
+                failed="$failed #$pr"
+              fi
               continue
             fi
-            # A run still in progress may already have read the old
-            # labels, so wait for it to finish, then run it again. Another
-            # relabel can start the same rerun first, and GitHub refuses a
-            # second rerun while one is active, so wait and try again.
-            done_ok=""
-            for attempt in 1 2 3 4 5; do
-              gh run watch "$run" > /dev/null 2>&1 || true
-              if gh run rerun "$run"; then
-                done_ok=yes
-                break
-              fi
-              sleep $((attempt * 10))
-            done
-            if [ -n "$done_ok" ]; then
-              echo "Rechecked #$pr (run $run)"
-            else
-              echo "Couldn't recheck #$pr (run $run); rerun it by hand."
-              failed="$failed #$pr"
+            # No run names it. Runs from before runs were titled can't be
+            # told apart, so rerun every one on its commit and branch: an
+            # extra rerun is harmless.
+            jq -r -s '.[].workflow_runs[]
+              | select(.display_title
+                | test("^Merge standard (recheck )?#[0-9]+$") | not)
+              | [.id, (.created_at | fromdateiso8601 > now - 30 * 86400)]
+              | @tsv' runs.json > untitled.tsv
+            if [ ! -s untitled.tsv ]; then
+              echo "#$pr: checks haven't run yet; they'll read the new"
+              echo "labels when they do."
+              continue
             fi
-          done < closers.txt
+            # A run too old to rerun may be this pull request's own, so
+            # then it can't be called rechecked.
+            rerun_all=yes
+            too_old=""
+            while IFS=$'\t' read -r old old_fresh <&4; do
+              if [ "$old_fresh" != true ]; then
+                too_old=yes
+              elif ! rerun "$old"; then
+                rerun_all=""
+              fi
+            done 4< untitled.tsv
+            if [ -z "$rerun_all" ]; then
+              echo "Couldn't recheck #$pr; rerun its checks by hand."
+              failed="$failed #$pr"
+            elif [ -n "$too_old" ]; then
+              echo "#$pr: some of its checks are too old to rerun; push a"
+              echo "commit or edit its description to run them again."
+              failed="$failed #$pr"
+            else
+              echo "Rechecked #$pr"
+            fi
+          done 3< closers.tsv
           if [ -n "$failed" ]; then
             echo "Not rechecked:$failed"
             exit 1
