@@ -143,15 +143,27 @@ jobs:
               failed="$failed #$pr"
               continue
             fi
+            # GitHub reruns a run only within 30 days of when it first
+            # ran, so older runs are left out: a newer run on the same
+            # commit covers them.
             jq -r -s --argjson pr "$pr" --arg repo "$head_repo" '
               [.[].workflow_runs[]
                | select(if (.pull_requests | length) > 0
                    then any(.pull_requests[]; .number == $pr)
-                   else .head_repository.full_name == $repo end)
-               | .id] | unique | .[]' runs.json > pr-runs.txt
-            if [ ! -s pr-runs.txt ]; then
+                   else .head_repository.full_name == $repo end)]
+              | unique_by(.id)[]
+              | [.id, (.created_at | fromdateiso8601 > now - 30 * 86400)]
+              | @tsv' runs.json > pr-runs.tsv
+            if [ ! -s pr-runs.tsv ]; then
               echo "#$pr: checks haven't run yet; they'll read the new"
               echo "labels when they do."
+              continue
+            fi
+            awk -F '\t' '$2 == "true" { print $1 }' pr-runs.tsv > pr-runs.txt
+            if [ ! -s pr-runs.txt ]; then
+              echo "#$pr: its checks are too old to rerun; push a commit"
+              echo "or edit its description to run them again."
+              failed="$failed #$pr"
               continue
             fi
             pr_ok=yes
