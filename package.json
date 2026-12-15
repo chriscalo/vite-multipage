@@ -1,6 +1,9 @@
 {
   "name": "vite-multipage",
   "version": "0.0.0",
+  "imports": {
+    "#/*": "./*"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",

@@ -5,7 +5,7 @@ Contains:
 - Vite dev server
 - Vue 3
 - Multi-page configuration
-- aliased ~ to project root
+- imports from the project root with `#/` (the `"imports"` field in `package.json`)
 - Sass
 
 TODO:
