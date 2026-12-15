@@ -3,11 +3,6 @@ import { join, parse, resolve } from "path";
 
 export default {
   plugins: [vue()],
-  resolve: {
-    alias: {
-      "~": __dirname,
-    },
-  },
   build: {
     rollupOptions: {
       input: entryPoints(
