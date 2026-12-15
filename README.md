@@ -124,7 +124,7 @@ Nothing restarts when `ui/dist/` changes, because Node never imports it.
 `--watch-preserve-output` keeps earlier output on screen across restarts, and
 `--inspect` lets a debugger attach.
 
-**Project tier:** agent-merged. See [Project Tiers][project-tiers].
+**Project tier:** owner-reviewed. See [Project Tiers][project-tiers].
 
 **Repository rules:** agents never turn off, weaken or bypass this repository’s
 rules or settings. Only the owner turns a rule off, by hand, as the escape
