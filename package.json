@@ -12,7 +12,7 @@
     "server"
   ],
   "scripts": {
-    "dev": "NODE_ENV=development node --watch --watch-preserve-output --inspect server/index.js",
+    "dev": "NODE_ENV=development node --watch --watch-preserve-output --inspect --import ./watch-package-files.js server/index.js",
     "build": "npm run build --workspace=@app/ui",
     "start": "NODE_ENV=production node server/index.js",
     "test": "node --test"

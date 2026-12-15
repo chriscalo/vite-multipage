@@ -26,6 +26,7 @@ too.
 ```
 vite-vue-mpa/
 ├── package.json        workspaces, and the dev, build, start and test scripts
+├── watch-package-files.js  makes `npm run dev` restart on package changes
 ├── server/
 │   └── index.js        the one Express server: mounts the API and the pages
 ├── api/
@@ -101,7 +102,7 @@ root][import-from-root].
 
 ```sh
 NODE_ENV=development node --watch --watch-preserve-output --inspect \
-  server/index.js
+  --import ./watch-package-files.js server/index.js
 ```
 
 Two watchers share the work:
@@ -112,6 +113,12 @@ Two watchers share the work:
   anything in `server/`, `api/` or `common/`, `ui/index.js`, and
   `ui/vite.config.js`, which `ui/index.js` imports itself for this reason. Node
   prints the file that changed. The restarted server builds the pages again.
+- **Node** also restarts the server when a `package.json` file or
+  `package-lock.json` changes. Node reads those files without importing them,
+  so `watch-package-files.js`, which `npm run dev` loads first, imports them
+  for Node to watch. This covers a change to a package's `"imports"` or
+  `"exports"`, and `npm install` adding, removing or upgrading a dependency,
+  since that rewrites `package-lock.json`.
 
 Nothing restarts when `ui/dist/` changes, because Node never imports it.
 `--watch-preserve-output` keeps earlier output on screen across restarts, and
