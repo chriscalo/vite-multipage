@@ -105,14 +105,16 @@ describe("in development", function () {
   });
 });
 
-// Fetches `url` until it's found or BUILD_TIMEOUT_MS passes, and resolves with
-// the last response.
+// Fetches `url` until it's found, and resolves with the response. The server
+// holds a request while it builds, so the BUILD_TIMEOUT_MS deadline covers each
+// request too: a build that never ends fails the test with a timeout instead
+// of hanging it.
 async function fetchOnceFound(url) {
-  const deadline = Date.now() + BUILD_TIMEOUT_MS;
-  let response = await fetch(url);
-  while (response.status === 404 && Date.now() < deadline) {
-    await setTimeout(RETRY_INTERVAL_MS);
-    response = await fetch(url);
+  const signal = AbortSignal.timeout(BUILD_TIMEOUT_MS);
+  let response = await fetch(url, { signal });
+  while (response.status === 404) {
+    await setTimeout(RETRY_INTERVAL_MS, undefined, { signal });
+    response = await fetch(url, { signal });
   }
   return response;
 }
