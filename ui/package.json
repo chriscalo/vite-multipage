@@ -1,0 +1,25 @@
+{
+  "name": "@app/ui",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#/*": "./*"
+  },
+  "exports": {
+    ".": "./index.js"
+  },
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "compression": "^1.8.2",
+    "express": "^5.3.0",
+    "vue": "^3.5.47"
+  },
+  "devDependencies": {
+    "@app/common": "file:../common",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "sass": "^1.109.0",
+    "vite": "^8.4.4"
+  }
+}

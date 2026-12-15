@@ -1,0 +1,15 @@
+{
+  "name": "@app/api",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#/*": "./*"
+  },
+  "exports": {
+    ".": "./index.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "nocache": "^4.0.0"
+  }
+}

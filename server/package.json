@@ -1,0 +1,14 @@
+{
+  "name": "@app/server",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#/*": "./*"
+  },
+  "dependencies": {
+    "@app/api": "file:../api",
+    "@app/common": "file:../common",
+    "@app/ui": "file:../ui",
+    "express": "^5.3.0"
+  }
+}

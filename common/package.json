@@ -1,0 +1,14 @@
+{
+  "name": "@app/common",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#/*": "./*"
+  },
+  "exports": {
+    "./*": "./*"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}
