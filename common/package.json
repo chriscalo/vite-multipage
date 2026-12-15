@@ -9,6 +9,6 @@
     "./*": "./*"
   },
   "devDependencies": {
-    "jsdom": "^31.3.0"
+    "jsdom": "^29.1.1"
   }
 }

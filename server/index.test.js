@@ -14,6 +14,7 @@ const BUILT_PAGES = `${ROOT}/ui/dist`;
 const FIXTURES = `${import.meta.dirname}/index.test.fixtures`;
 const SERVER_READY = "Server running at ";
 const ADDED_PAGE = `${ROOT}/ui/pages/added-by-test`;
+const ADDED_PUBLIC_FILE = `${ROOT}/ui/public/added-by-test.txt`;
 // How long to wait for the server to serve a page it hasn't built yet, and
 // how often to ask. Building takes seconds on a busy machine.
 const BUILD_TIMEOUT_MS = 60_000;
@@ -50,6 +51,12 @@ describe("in production", function () {
       assert.ok(!html.includes(`rel="include"`));
     });
   }
+  
+  test("serves the files in ui/public/", async function () {
+    const response = await fetch(new URL("/logo.png", server.url));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "image/png");
+  });
   
   test("answers the API with JSON that no one caches", async function () {
     const response = await fetch(new URL("/api/hello?name=Test", server.url));
@@ -89,6 +96,18 @@ describe("in development", function () {
     const response = await fetch(new URL("/foo/bar/", server.url));
     assert.equal(response.status, 200);
     assert.ok((await response.text()).includes("<title>Foo Bar</title>"));
+  });
+  
+  test("serves a file added to ui/public/ at once", async function () {
+    copyFileSync(`${FIXTURES}/added-public-file.txt`, ADDED_PUBLIC_FILE);
+    try {
+      const url = new URL("/added-by-test.txt", server.url);
+      const response = await fetch(url);
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), "Added by a test.\n");
+    } finally {
+      rmSync(ADDED_PUBLIC_FILE, { force: true });
+    }
   });
   
   test("serves a page added while it runs", async function () {

@@ -1,6 +1,7 @@
 // The pages, as an Express app that serves the files Vite builds into
-// ui/dist/. In production, `npm run build` writes them first. In development,
-// Vite builds them here and rebuilds them on every change.
+// ui/dist/, and the files in ui/public/. In production, `npm run build` writes
+// ui/dist/ first. In development, Vite builds the pages here and rebuilds them
+// on every change.
 
 import { watch } from "node:fs";
 import express from "express";
@@ -8,6 +9,7 @@ import compression from "compression";
 
 const PRODUCTION = process.env.NODE_ENV === "production";
 const VITE_CONFIG = `${import.meta.dirname}/vite.config.js`;
+const PUBLIC_DIR = `${import.meta.dirname}/public`;
 const PAGES_DIR = `${import.meta.dirname}/pages`;
 const BUILT_PAGES_DIR = `${import.meta.dirname}/dist`;
 
@@ -15,6 +17,10 @@ const pages = express();
 export default pages;
 
 pages.use(compression());
+// Files in ui/public/ are served as they are, so they never wait for a build,
+// and a file added or changed there is served at once. The build copies them
+// into ui/dist/ too, so ui/dist/ holds the whole site.
+pages.use(express.static(PUBLIC_DIR));
 if (!PRODUCTION) {
   pages.use(buildOnChange());
 }
