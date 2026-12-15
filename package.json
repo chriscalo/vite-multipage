@@ -7,7 +7,7 @@
     "start": "http-server dist"
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=24.14.0"
   },
   "dependencies": {
     "vue": "^3.2.13"
