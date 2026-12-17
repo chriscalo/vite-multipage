@@ -1,10 +1,12 @@
 // A Vite plugin that composes HTML pages from shared fragments when Vite
 // builds them. A page writes
-// `<link rel="include" href="#/includes/head.html"/>`, and the plugin replaces
+// `<link rel="include" href="!/includes/head.html"/>`, and the plugin replaces
 // that element with the contents of the file the `href` names, before Vite
-// processes the page. The `href` resolves the way an
-// import from the page would: relative to the page, or from its package root
-// with `#/`. A fragment can include other fragments.
+// processes the page. The `href` resolves the way an import from the page
+// would: relative to the page, or from its package root with `!/`, through the
+// `"!": "file:./"` entry in the package's `"dependencies"`. HTML uses `!/`
+// rather than `#/`, because an `href` that starts with `#` marks a spot on the
+// same page. A fragment can include other fragments.
 //
 // The plugin tells Vite about every fragment it reads, so a build that
 // watches for changes (`vite build --watch`) rebuilds the pages when a
