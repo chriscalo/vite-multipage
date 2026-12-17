@@ -5,13 +5,12 @@
   "imports": {
     "#/*": "./*"
   },
-  "exports": {
-    ".": "./index.js"
-  },
+  "main": "./index.js",
   "scripts": {
     "build": "vite build"
   },
   "dependencies": {
+    "!": "file:./",
     "compression": "^1.8.2",
     "express": "^5.3.0",
     "vue": "^3.5.47"

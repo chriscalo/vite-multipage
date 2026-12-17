@@ -56,9 +56,10 @@ page's path in the site is its path under `ui/pages/`:
 the config doesn't change.
 
 Pages share markup through HTML includes. A page writes `<link rel="include"
-href="#/includes/head.html"/>`, and the `htmlIncludes()` plugin in
+href="!/includes/head.html"/>`, and the `htmlIncludes()` plugin in
 `common/html-includes.js` puts the contents of `ui/includes/head.html` in its
-place when Vite builds the page.
+place when Vite builds the page. `!/` is the root of `ui/`, as section 3
+explains.
 
 ### 2. One Node server serves the pages and the API
 
@@ -95,6 +96,16 @@ A package imports another by its name, as in `import { listen } from
 `"#/*": "./*"` entry in its `package.json` `"imports"`: `#/components/Nav.vue`
 in `ui/` is `ui/components/Nav.vue`. See [Import from the
 root][import-from-root].
+
+HTML that Vite builds can't use `#/`, because an `href` that starts with `#`
+marks a spot on the same page. So `ui/` reaches its own root from HTML as `!/`
+instead, through the `"!": "file:./"` entry in its `package.json`
+`"dependencies"`: npm links `node_modules/!` to `ui/`, and
+`!/includes/head.html` is `ui/includes/head.html`. The entry is in
+`"dependencies"`, not `"devDependencies"`, so a production install keeps it.
+`ui/package.json` has `"main"` and no `"exports"`, because with `"exports"`
+only the paths it lists would resolve through `!/`. JavaScript in `ui/` keeps
+using `#/`.
 
 ## The development loop
 
